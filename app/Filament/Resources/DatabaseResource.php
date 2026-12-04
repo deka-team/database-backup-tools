@@ -62,6 +62,7 @@ class DatabaseResource extends Resource
                         "autocomplete" => "new-password"
                     ])
                     ->maxLength(255)
+                    ->regex('/^[^\x00-\x1F\x7F]*$/')
                     ->revealable(),
                 Forms\Components\Toggle::make('is_active')
                     ->label('Auto Backup')
