@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\DownloadController;
+use Filament\Http\Middleware\Authenticate;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -14,4 +15,4 @@ use Illuminate\Support\Facades\Route;
 |
 */
 
-Route::get('/download/{backup}/{name}', DownloadController::class)->name('download');
+Route::get('/download/{backup}/{name}', DownloadController::class)->middleware(Authenticate::class)->name('download');
