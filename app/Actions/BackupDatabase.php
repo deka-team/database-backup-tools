@@ -48,125 +48,146 @@ class BackupDatabase
             mkdir($localStorage->path($prefix));
         }
 
-        $configPath = Str::of("{$dbHost}:{$dbPort}")
-            ->replace([".", ":"], "-")
-            ->slug()
-            ->prepend($prefix, "/")
-            ->append(".cnf")
-            ->toString();
-        $localStorage->put($configPath, <<<PLAIN
-        [mysqldump]
-        # The following password will be sent to mysqldump
-        password="$dbPassword"
-        PLAIN);
+        $configFullPath = self::writeOptionFile($dbPassword);
 
-        $configFullPath = $localStorage->path($configPath);
+        try {
+            $connection = self::connection(
+                host: $dbHost,
+                port: $dbPort,
+                database: $dbName,
+                username: $dbUsername,
+                password: $dbPassword
+            );
 
-        $connection = self::connection(
-            host: $dbHost,
-            port: $dbPort,
-            database: $dbName,
-            username: $dbUsername,
-            password: $dbPassword
-        );
-
-        if($databaseModel?->is_selective){
-            $listTable = $databaseModel->tables ?? [];
-            $listView = $databaseModel->views ?? [];
-        }else{
-            $listTable = self::getListTable($connection);    
-            $listView = self::getListView($connection);
-        }
-
-        $filters = self::normalizeBackupFilters($databaseModel);
-        $tableFilters = self::resolveTableFilters($connection, $listTable, $filters);
-        $backupMeta = count($filters) > 0 ? [
-            'backup_filters' => [
-                'enabled' => true,
-                'logic' => 'AND',
-                'filters' => $filters,
-                'tables' => $tableFilters,
-            ],
-        ] : null;
-
-        $listTableString = self::shellArgs($listTable);
-        $listViewString = self::shellArgs($listView);
-
-        $baseMysqldump = implode(' ', [
-            escapeshellarg($mysqldump),
-            '--defaults-extra-file=' . escapeshellarg($configFullPath),
-            '-h ' . escapeshellarg($dbHost),
-            '-P ' . escapeshellarg((string) $dbPort),
-            '-u ' . escapeshellarg($dbUsername),
-            escapeshellarg($dbName),
-        ]);
-
-        $cmd1 = "{$baseMysqldump} --no-data --skip-triggers --tables {$listTableString} > " . escapeshellarg($fullPathSql);
-
-        $cmd2 = count($listView) > 0 ? "{$baseMysqldump} --no-data --tables {$listViewString} | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql) : null;
-
-        $dataDumpCommands = self::buildDataDumpCommands($baseMysqldump, $listTable, $tableFilters, $fullPathSql);
-
-        $cmd4 = "{$baseMysqldump} --no-create-info --no-data --add-drop-trigger --triggers | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql);
-
-        $cmd5 = 'cat ' . escapeshellarg($fullPathSql) . ' | ' . escapeshellarg($gzip) . ' > ' . escapeshellarg($fullPathGz);
-        $cmd6 = 'rm ' . escapeshellarg($fullPathSql);
-
-        $commands = array_merge([$cmd1, $cmd2], $dataDumpCommands, [$cmd4, $cmd5, $cmd6]);
-
-        $output = Process::pipe(function(Pipe $pipe) use ($commands) {
-            foreach($commands as $command){
-                if($command){
-                    $pipe->forever()->run($command);
-                }
-            }
-        });
-
-        if($error = $output->errorOutput()){
-            throw new \Exception($error);
-        }
-
-        if($output->successful()){
-
-            $backupSize = $localStorage->size($backupPath);
-
-            if($backupDisk === 'minio'){
-                // transfer to minio
-                $minio = Storage::disk('minio');
-                $minioPath = implode('/', array_filter([$appHost, basename($backupPath)]));
-                $minio->put($minioPath, $localStorage->get($backupPath));
-
-                $backupPath = $minioPath;
-                $backupDisk = 'minio';
-
-                // delete from local
-                $localStorage->delete($backupPath);
+            if($databaseModel?->is_selective){
+                $listTable = $databaseModel->tables ?? [];
+                $listView = $databaseModel->views ?? [];
+            }else{
+                $listTable = self::getListTable($connection);    
+                $listView = self::getListView($connection);
             }
 
-            if(!$databaseModel){
-                /** @disregard */
-                $databaseModel = Database::firstOrCreate([
-                    'name' => $backupNamePrefix,
-                    'database' => $dbName,
-                ]);
-            }
+            $filters = self::normalizeBackupFilters($databaseModel);
+            $tableFilters = self::resolveTableFilters($connection, $listTable, $filters);
+            $backupMeta = count($filters) > 0 ? [
+                'backup_filters' => [
+                    'enabled' => true,
+                    'logic' => 'AND',
+                    'filters' => $filters,
+                    'tables' => $tableFilters,
+                ],
+            ] : null;
 
-            $databaseModel->backups()->create([
-                'name' => basename($fullPathGz),
-                'path' => $backupPath,
-                'disk' => $backupDisk,
-                'size' => $backupSize,
-                'meta' => $backupMeta,
+            $listTableString = self::shellArgs($listTable);
+            $listViewString = self::shellArgs($listView);
+
+            $baseMysqldump = implode(' ', [
+                escapeshellarg($mysqldump),
+                '--defaults-extra-file=' . escapeshellarg($configFullPath),
+                '-h ' . escapeshellarg($dbHost),
+                '-P ' . escapeshellarg((string) $dbPort),
+                '-u ' . escapeshellarg($dbUsername),
+                escapeshellarg($dbName),
             ]);
 
-            $databaseModel->touch();
+            $cmd1 = "{$baseMysqldump} --no-data --skip-triggers --tables {$listTableString} > " . escapeshellarg($fullPathSql);
 
-            foreach($databaseModel->backups()->latest()->get() as $index => $backup){
-                if($index >= intval(config('backup-tools.backup.max_files', 3))){
-                    $backup->delete();
+            $cmd2 = count($listView) > 0 ? "{$baseMysqldump} --no-data --tables {$listViewString} | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql) : null;
+
+            $dataDumpCommands = self::buildDataDumpCommands($baseMysqldump, $listTable, $tableFilters, $fullPathSql);
+
+            $cmd4 = "{$baseMysqldump} --no-create-info --no-data --add-drop-trigger --triggers | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql);
+
+            $cmd5 = 'cat ' . escapeshellarg($fullPathSql) . ' | ' . escapeshellarg($gzip) . ' > ' . escapeshellarg($fullPathGz);
+            $cmd6 = 'rm ' . escapeshellarg($fullPathSql);
+
+            $commands = array_merge([$cmd1, $cmd2], $dataDumpCommands, [$cmd4, $cmd5, $cmd6]);
+
+            $output = Process::pipe(function(Pipe $pipe) use ($commands) {
+                foreach($commands as $command){
+                    if($command){
+                        $pipe->forever()->run($command);
+                    }
+                }
+            });
+
+            if($error = $output->errorOutput()){
+                throw new \Exception($error);
+            }
+
+            if($output->successful()){
+
+                $backupSize = $localStorage->size($backupPath);
+
+                if($backupDisk === 'minio'){
+                    // transfer to minio
+                    $minio = Storage::disk('minio');
+                    $minioPath = implode('/', array_filter([$appHost, basename($backupPath)]));
+                    $minio->put($minioPath, $localStorage->get($backupPath));
+
+                    $backupPath = $minioPath;
+                    $backupDisk = 'minio';
+
+                    // delete from local
+                    $localStorage->delete($backupPath);
+                }
+
+                if(!$databaseModel){
+                    /** @disregard */
+                    $databaseModel = Database::firstOrCreate([
+                        'name' => $backupNamePrefix,
+                        'database' => $dbName,
+                    ]);
+                }
+
+                $databaseModel->backups()->create([
+                    'name' => basename($fullPathGz),
+                    'path' => $backupPath,
+                    'disk' => $backupDisk,
+                    'size' => $backupSize,
+                    'meta' => $backupMeta,
+                ]);
+
+                $databaseModel->touch();
+
+                foreach($databaseModel->backups()->latest()->get() as $index => $backup){
+                    if($index >= intval(config('backup-tools.backup.max_files', 3))){
+                        $backup->delete();
+                    }
                 }
             }
+        } finally {
+            @unlink($configFullPath);
         }
+    }
+
+    public static function buildOptionFileContent(?string $password): string
+    {
+        $password ??= '';
+
+        if(preg_match('/[\x00-\x1F\x7F]/', $password)){
+            throw new \InvalidArgumentException('Database password must not contain control characters.');
+        }
+
+        $escaped = str_replace(['\\', '"'], ['\\\\', '\\"'], $password);
+
+        return "[mysqldump]\npassword=\"{$escaped}\"\n";
+    }
+
+    public static function writeOptionFile(?string $password): string
+    {
+        $content = self::buildOptionFileContent($password);
+
+        $path = tempnam(sys_get_temp_dir(), 'mysqldump-');
+
+        if($path === false){
+            throw new \RuntimeException('Unable to create the mysqldump option file.');
+        }
+
+        chmod($path, 0600);
+        file_put_contents($path, $content);
+
+        return $path;
     }
 
     public static function parseHost(string $host)
