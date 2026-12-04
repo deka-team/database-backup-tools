@@ -50,12 +50,14 @@ class DatabaseResource extends Resource
                     ->helperText('Nama Database'),
                 Forms\Components\TextInput::make('host')
                     ->maxLength(255)
+                    ->live(onBlur: true)
                     ->helperText('Jika menggunakan port, gunakan format host:port'),
                 Forms\Components\TextInput::make('username')
                     ->extraInputAttributes([
                         "autocomplete" => "new-username"
                     ])
-                    ->maxLength(255),
+                    ->maxLength(255)
+                    ->live(onBlur: true),
                 Forms\Components\TextInput::make('password')
                     ->password()
                     ->extraInputAttributes([
@@ -63,7 +65,13 @@ class DatabaseResource extends Resource
                     ])
                     ->maxLength(255)
                     ->regex('/^[^\x00-\x1F\x7F]*$/')
-                    ->revealable(),
+                    ->revealable()
+                    ->dehydrated(fn (?string $state): bool => filled($state))
+                    ->helperText(fn (Get $get, ?Model $record): ?string => $record && ! self::passwordRequired($record, $get('host'), $get('username')) ? 'Kosongkan untuk tetap memakai password yang tersimpan.' : null)
+                    ->required(fn (Get $get, ?Model $record): bool => self::passwordRequired($record, $get('host'), $get('username')))
+                    ->validationMessages([
+                        'required' => 'Isi password karena host atau username berubah.',
+                    ]),
                 Forms\Components\Toggle::make('is_active')
                     ->label('Auto Backup')
                     ->columnSpanFull(),
@@ -81,11 +89,11 @@ class DatabaseResource extends Resource
 
                 Forms\Components\Select::make('tables')
                     ->multiple()
-                    ->options(function(Get $get){
+                    ->options(function(Get $get, ?Model $record){
                         $host = $get('host');
                         $database = $get('database');
                         $username = $get('username');
-                        $password = $get('password');
+                        $password = self::resolvePassword($record, $get('password'), $host, $username);
 
                         if(!$host || !$database || !$username){
                             return [];
@@ -103,11 +111,11 @@ class DatabaseResource extends Resource
                     ->required(),
                 Forms\Components\Select::make('views')
                     ->multiple()
-                    ->options(function(Get $get){
+                    ->options(function(Get $get, ?Model $record){
                         $host = $get('host');
                         $database = $get('database');
                         $username = $get('username');
-                        $password = $get('password');
+                        $password = self::resolvePassword($record, $get('password'), $host, $username);
 
                         if(!$host || !$database || !$username){
                             return [];
@@ -154,6 +162,25 @@ class DatabaseResource extends Resource
             ])
             ->columns(1)
             ->inlineLabel();
+    }
+
+    private static function passwordRequired(?Model $record, ?string $host, ?string $username): bool
+    {
+        return filled($record?->password) && self::hostOrUsernameChanged($record, $host, $username);
+    }
+
+    private static function hostOrUsernameChanged(?Model $record, ?string $host, ?string $username): bool
+    {
+        return (string) $host !== (string) $record?->host || (string) $username !== (string) $record?->username;
+    }
+
+    private static function resolvePassword(?Model $record, ?string $password, ?string $host, ?string $username): ?string
+    {
+        if (filled($password) || ! $record || self::hostOrUsernameChanged($record, $host, $username)) {
+            return $password;
+        }
+
+        return $record->password;
     }
 
     public static function table(Table $table): Table
