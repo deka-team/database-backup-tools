@@ -30,6 +30,8 @@ class Database extends Model
         'meta',
     ];
 
+    protected $hidden = ['password'];
+
     protected $casts = [
         'is_active' => 'bool',
         'is_selective' => 'bool',
