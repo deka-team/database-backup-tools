@@ -37,7 +37,8 @@ class Database extends Model
         'tables' => 'json',
         'views' => 'json',
         'backup_filters' => 'json',
-        'meta' => 'json'
+        'meta' => 'json',
+        'password' => 'encrypted',
     ];
 
     public function scopeActive(Builder $query)
