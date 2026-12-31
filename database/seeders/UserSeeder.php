@@ -13,11 +13,13 @@ class UserSeeder extends Seeder
      */
     public function run(): void
     {
+        $password = env('ADMIN_PASSWORD') ?: throw new \RuntimeException('Set ADMIN_PASSWORD before running the user seeder.');
+
         User::truncate();
         User::create([
             'name' => 'Super Admin',
             'email' => 'riskihajar@deka.dev',
-            'password' => bcrypt('qweasdzxc'),
+            'password' => bcrypt($password),
         ]);
     }
 }

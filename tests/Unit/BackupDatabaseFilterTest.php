@@ -25,7 +25,8 @@ it('rejects invalid backup filter columns', function () {
 
 it('builds per table data dump commands with optional where clauses', function () {
     $commands = BackupDatabase::buildDataDumpCommands(
-        baseMysqldump: '/usr/bin/mysqldump app_db',
+        baseMysqldump: '/usr/bin/mysqldump',
+        target: "-- 'app_db'",
         tables: ['orders', 'users'],
         tableFilters: [
             'orders' => ['where' => "`tahun` = '2026'"],
@@ -35,7 +36,7 @@ it('builds per table data dump commands with optional where clauses', function (
 
     expect($commands)->toHaveCount(2)
         ->and($commands[0])->toContain('--where=' . escapeshellarg("`tahun` = '2026'"))
-        ->and($commands[0])->toContain('--tables ' . escapeshellarg('orders'))
+        ->and($commands[0])->toContain("--tables -- 'app_db' " . escapeshellarg('orders'))
         ->and($commands[1])->not->toContain('--where=')
-        ->and($commands[1])->toContain('--tables ' . escapeshellarg('users'));
+        ->and($commands[1])->toContain("--tables -- 'app_db' " . escapeshellarg('users'));
 });
