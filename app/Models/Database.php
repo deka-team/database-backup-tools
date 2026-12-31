@@ -62,13 +62,22 @@ class Database extends Model
         return (int) ($dbHostAndPort['port'] ?? 3306);
     }
 
+    public function hasOwnCredentials(): bool
+    {
+        return filled($this->host) && filled($this->username) && filled($this->password);
+    }
+
     public function testConnection(): bool
     {
+        if (! $this->hasOwnCredentials()) {
+            return false;
+        }
+
         $host = $this->getHost();
         $port = $this->getPort();
         $database = $this->database;
-        $username = $this->username ?? config('database.connections.mysql.username');
-        $password = $this->password ?? config('database.connections.mysql.password');
+        $username = $this->username;
+        $password = $this->password;
 
         try {
             $config = [

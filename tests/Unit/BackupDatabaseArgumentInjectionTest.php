@@ -58,6 +58,17 @@ it('ends option parsing before the names in every mysqldump command', function (
         ->each->toContain(" -- 'injection_test'");
 });
 
+it('never falls back to the application credentials for a stored record', function (string $field) {
+    Process::fake();
+    config(['database.connections.mysql.' . $field => 'application-value']);
+    $database = selectiveDatabase([$field => null]);
+
+    expect(fn () => BackupDatabase::backup($database))->toThrow(InvalidArgumentException::class)
+        ->and($database->testConnection())->toBeFalse();
+
+    Process::assertNothingRan();
+})->with(['host', 'username', 'password']);
+
 it('keeps backup file names inside the backup directory', function () {
     expect(BackupDatabase::safeFileName('../../public/<?php system(current($_GET)); ?>'))
         ->not->toContain('/')

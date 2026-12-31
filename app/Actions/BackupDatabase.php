@@ -16,6 +16,12 @@ class BackupDatabase
     public static function backup(Database | string $database, bool $view = false)
     {
         $databaseModel = $database instanceof Database ? $database : null;
+
+        // Without this, a record could borrow the application's own database credentials.
+        if($databaseModel && !$databaseModel->hasOwnCredentials()){
+            throw new \InvalidArgumentException('Database host, username and password must be filled in.');
+        }
+
         $dbName = (string) ($databaseModel ? $databaseModel->database : $database);
 
         $backupNamePrefix = $databaseModel?->name ?: $dbName;

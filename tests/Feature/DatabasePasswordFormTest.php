@@ -92,17 +92,14 @@ it('saves both the host and the password when both are supplied', function () {
     expect($fresh->password)->toBe('new-password');
 });
 
-it('lets a record without a stored password change its host with an empty password', function () {
+it('requires a password when editing a record without a stored password', function () {
     $record = Database::create(['name' => 'open', 'host' => '127.0.0.1:1', 'username' => 'root', 'password' => null]);
 
     Livewire::test(ManageDatabases::class)
         ->callTableAction('edit', $record, data: ['host' => '127.0.0.1:2', 'password' => ''])
-        ->assertHasNoTableActionErrors();
+        ->assertHasTableActionErrors(['password' => 'Isi password database.']);
 
-    $fresh = $record->fresh();
-
-    expect($fresh->host)->toBe('127.0.0.1:2');
-    expect($fresh->password)->toBeNull();
+    expect($record->fresh()->host)->toBe('127.0.0.1:1');
 });
 
 it('stores the password when creating a record', function () {
@@ -113,13 +110,15 @@ it('stores the password when creating a record', function () {
     expect(Database::where('name', 'created')->firstOrFail()->password)->toBe(PASSWORD_MARKER);
 });
 
-it('stores null when creating a record with an empty password', function () {
-    Livewire::test(ManageDatabases::class)
-        ->callAction(CreateAction::class, data: ['name' => 'created', 'host' => '127.0.0.1:1', 'username' => 'root', 'password' => ''])
-        ->assertHasNoActionErrors();
+it('requires host, username and password when creating a record', function (string $field) {
+    $data = ['name' => 'created', 'host' => '127.0.0.1:1', 'username' => 'root', 'password' => PASSWORD_MARKER];
 
-    expect(Database::where('name', 'created')->firstOrFail()->password)->toBeNull();
-});
+    Livewire::test(ManageDatabases::class)
+        ->callAction(CreateAction::class, data: [...$data, $field => ''])
+        ->assertHasActionErrors([$field]);
+
+    expect(Database::where('name', 'created')->exists())->toBeFalse();
+})->with(['host', 'username', 'password']);
 
 it('toggles the password requirement and helper text with the host', function () {
     $helper = 'Kosongkan untuk tetap memakai password yang tersimpan.';
