@@ -49,10 +49,12 @@ class DatabaseResource extends Resource
                     ->maxLength(100)
                     ->helperText('Nama Database'),
                 Forms\Components\TextInput::make('host')
+                    ->required()
                     ->maxLength(255)
                     ->live(onBlur: true)
                     ->helperText('Jika menggunakan port, gunakan format host:port'),
                 Forms\Components\TextInput::make('username')
+                    ->required()
                     ->extraInputAttributes([
                         "autocomplete" => "new-username"
                     ])
@@ -70,7 +72,7 @@ class DatabaseResource extends Resource
                     ->helperText(fn (Get $get, ?Model $record): ?string => $record && ! self::passwordRequired($record, $get('host'), $get('username')) ? 'Kosongkan untuk tetap memakai password yang tersimpan.' : null)
                     ->required(fn (Get $get, ?Model $record): bool => self::passwordRequired($record, $get('host'), $get('username')))
                     ->validationMessages([
-                        'required' => 'Isi password karena host atau username berubah.',
+                        'required' => fn (?Model $record): string => filled($record?->password) ? 'Isi password karena host atau username berubah.' : 'Isi password database.',
                     ]),
                 Forms\Components\Toggle::make('is_active')
                     ->label('Auto Backup')
@@ -166,7 +168,7 @@ class DatabaseResource extends Resource
 
     private static function passwordRequired(?Model $record, ?string $host, ?string $username): bool
     {
-        return filled($record?->password) && self::hostOrUsernameChanged($record, $host, $username);
+        return blank($record?->password) || self::hostOrUsernameChanged($record, $host, $username);
     }
 
     private static function hostOrUsernameChanged(?Model $record, ?string $host, ?string $username): bool

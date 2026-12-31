@@ -16,12 +16,18 @@ class BackupDatabase
     public static function backup(Database | string $database, bool $view = false)
     {
         $databaseModel = $database instanceof Database ? $database : null;
+
+        // Without this, a record could borrow the application's own database credentials.
+        if($databaseModel && !$databaseModel->hasOwnCredentials()){
+            throw new \InvalidArgumentException('Database host, username and password must be filled in.');
+        }
+
         $dbName = (string) ($databaseModel ? $databaseModel->database : $database);
 
         $backupNamePrefix = $databaseModel?->name ?: $dbName;
 
         $timestamp = Carbon::now()->format('Y-m-d__H-i-s');
-        $backupName = "{$backupNamePrefix}__{$timestamp}";
+        $backupName = self::safeFileName($backupNamePrefix) . "__{$timestamp}";
 
         $appUrl = parse_url(config('app.url'));
         $appHost = $appUrl['host'] ?? $appUrl['path'] ?? null;
@@ -67,6 +73,8 @@ class BackupDatabase
                 $listView = self::getListView($connection);
             }
 
+            self::rejectOptionLikeNames([$dbName, ...$listTable, ...$listView]);
+
             $filters = self::normalizeBackupFilters($databaseModel);
             $tableFilters = self::resolveTableFilters($connection, $listTable, $filters);
             $backupMeta = count($filters) > 0 ? [
@@ -87,16 +95,18 @@ class BackupDatabase
                 '-h ' . escapeshellarg($dbHost),
                 '-P ' . escapeshellarg((string) $dbPort),
                 '-u ' . escapeshellarg($dbUsername),
-                escapeshellarg($dbName),
             ]);
 
-            $cmd1 = "{$baseMysqldump} --no-data --skip-triggers --tables {$listTableString} > " . escapeshellarg($fullPathSql);
+            // Everything after "--" is a name, so mysqldump never parses it as an option.
+            $target = '-- ' . escapeshellarg($dbName);
 
-            $cmd2 = count($listView) > 0 ? "{$baseMysqldump} --no-data --tables {$listViewString} | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql) : null;
+            $cmd1 = "{$baseMysqldump} --no-data --skip-triggers --tables {$target} {$listTableString} > " . escapeshellarg($fullPathSql);
 
-            $dataDumpCommands = self::buildDataDumpCommands($baseMysqldump, $listTable, $tableFilters, $fullPathSql);
+            $cmd2 = count($listView) > 0 ? "{$baseMysqldump} --no-data --tables {$target} {$listViewString} | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql) : null;
 
-            $cmd4 = "{$baseMysqldump} --no-create-info --no-data --add-drop-trigger --triggers | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql);
+            $dataDumpCommands = self::buildDataDumpCommands($baseMysqldump, $target, $listTable, $tableFilters, $fullPathSql);
+
+            $cmd4 = "{$baseMysqldump} --no-create-info --no-data --add-drop-trigger --triggers {$target} | sed -E 's/DEFINER=[^ *]+/DEFINER=CURRENT_USER/g' >> " . escapeshellarg($fullPathSql);
 
             $cmd5 = 'cat ' . escapeshellarg($fullPathSql) . ' | ' . escapeshellarg($gzip) . ' > ' . escapeshellarg($fullPathGz);
             $cmd6 = 'rm ' . escapeshellarg($fullPathSql);
@@ -311,7 +321,7 @@ class BackupDatabase
         return implode(' AND ', $conditions);
     }
 
-    public static function buildDataDumpCommands(string $baseMysqldump, array $tables, array $tableFilters, string $fullPathSql): array
+    public static function buildDataDumpCommands(string $baseMysqldump, string $target, array $tables, array $tableFilters, string $fullPathSql): array
     {
         $commands = [];
 
@@ -323,12 +333,26 @@ class BackupDatabase
                 $command .= ' --where=' . escapeshellarg($where);
             }
 
-            $command .= ' --tables ' . escapeshellarg((string) $table) . ' >> ' . escapeshellarg($fullPathSql);
+            $command .= " --tables {$target} " . escapeshellarg((string) $table) . ' >> ' . escapeshellarg($fullPathSql);
 
             $commands[] = $command;
         }
 
         return $commands;
+    }
+
+    public static function rejectOptionLikeNames(array $names): void
+    {
+        foreach($names as $name){
+            if(!is_string($name) || $name === '' || str_starts_with($name, '-')){
+                throw new \InvalidArgumentException('Invalid database, table or view name.');
+            }
+        }
+    }
+
+    public static function safeFileName(string $name): string
+    {
+        return preg_replace('/[^A-Za-z0-9._-]+/', '_', $name);
     }
 
     public static function shellArgs(array $values): string
